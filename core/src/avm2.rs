@@ -413,6 +413,13 @@ impl<'gc> Avm2<'gc> {
         bucket.push(object.downgrade());
     }
 
+    /// Whether any object there is may listen for a broadcast event.
+    pub fn has_broadcast_listeners(&self, event_name: &[u8]) -> bool {
+        let mut lists = self.broadcast_list.iter();
+        let list = lists.find(|(name, _)| event_name == *name);
+        list.is_some_and(|(_, objects)| !objects.is_empty())
+    }
+
     /// Applies pending worker state changes and dispatches their
     /// `workerState` events. Workers queued by those event handlers are left
     /// for the next call.

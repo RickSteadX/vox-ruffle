@@ -697,6 +697,34 @@ impl Player {
         })
     }
 
+    /// Dispatches `Event.RENDER` to those that listen for it, as before a frame is rendered.
+    ///
+    /// For hosts that draw more frames than the movie has, and whose movies move things by it.
+    pub fn broadcast_render(&mut self) {
+        let listened = self.enter_arena(|_, root, _| {
+            root.stage.invalidated() || root.avm2.has_broadcast_listeners(b"render")
+        });
+        if listened {
+            self.with_update_context(|context| {
+                let stage = context.stage;
+                stage.broadcast_render(context);
+            });
+        }
+    }
+
+    /// Whether the mouse is over something that takes it.
+    pub fn is_mouse_over(&self) -> bool {
+        self.enter_arena(|_, root, _| root.mouse_data.hovered.is_some())
+    }
+
+    /// Whether the keyboard writes in a text field.
+    pub fn is_editing_text(&self) -> bool {
+        self.enter_arena(|_, root, _| {
+            let field = root.stage.focus_tracker().get_as_edit_text();
+            field.is_some_and(|field| field.is_editable())
+        })
+    }
+
     pub fn time_til_next_timer(&self) -> Option<f64> {
         self.time_til_next_timer
     }
