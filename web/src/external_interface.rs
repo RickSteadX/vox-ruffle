@@ -127,5 +127,7 @@ pub fn external_to_js_value(external: ExternalValue) -> JsValue {
             }
             array.into()
         }
+        // Only hosts that draw pictures themselves give them.
+        Value::Bitmap { .. } => JsValue::NULL,
     }
 }

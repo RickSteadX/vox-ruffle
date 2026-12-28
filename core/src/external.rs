@@ -4,16 +4,18 @@ use crate::avm1::{ArrayBuilder as Avm1ArrayBuilder, Error as Avm1Error, Object a
 use crate::avm2::activation::Activation as Avm2Activation;
 use crate::avm2::error::Error as Avm2Error;
 use crate::avm2::object::{
-    ArrayObject as Avm2ArrayObject, FunctionObject as Avm2FunctionObject,
-    ScriptObject as Avm2ScriptObject, TObject as _,
+    ArrayObject as Avm2ArrayObject, BitmapDataObject as Avm2BitmapDataObject,
+    FunctionObject as Avm2FunctionObject, ScriptObject as Avm2ScriptObject, TObject as _,
 };
 use crate::avm2::{Avm2, FunctionArgs, Value as Avm2Value};
+use crate::bitmap::bitmap_data::{BitmapData, Color};
 use crate::context::UpdateContext;
 use crate::string::AvmString;
 use gc_arena::Collect;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// An intermediate format of representing shared data between ActionScript and elsewhere.
 ///
@@ -28,6 +30,13 @@ pub enum Value {
     String(String),
     Object(BTreeMap<String, Value>),
     List(Vec<Value>),
+    /// A picture, which scripts get as a `BitmapData` of their own. They can't give one.
+    Bitmap {
+        width: u32,
+        height: u32,
+        /// Red, green, blue and alpha. The colours aren't multiplied by their alpha.
+        pixels: Arc<Vec<[u8; 4]>>,
+    },
 }
 
 impl From<AvmString<'_>> for Value {
@@ -187,6 +196,10 @@ impl Value {
                         .map(|value| value.to_owned().into_avm1(activation)),
                 )
                 .into(),
+            Value::Bitmap { .. } => {
+                tracing::warn!("Pictures aren't given to AVM1 yet");
+                Avm1Value::Null
+            }
         }
     }
 
@@ -260,6 +273,19 @@ impl Value {
                     .collect();
 
                 Avm2ArrayObject::from_storage(context, storage).into()
+            }
+            Value::Bitmap {
+                width,
+                height,
+                pixels,
+            } => {
+                assert_eq!(pixels.len(), width as usize * height as usize);
+                let pixels = pixels
+                    .iter()
+                    .map(|&[r, g, b, a]| Color::rgba(r, g, b, a).to_premultiplied_alpha(true))
+                    .collect();
+                let data = BitmapData::new_with_pixels(context.gc(), width, height, true, pixels);
+                Avm2BitmapDataObject::from_bitmap_data(context, data).into()
             }
         }
     }
