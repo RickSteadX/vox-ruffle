@@ -1408,6 +1408,7 @@ impl<'gc> MovieClip<'gc> {
         run_sounds: bool,
         is_action_script_3: bool,
     ) {
+        context.avm2.activity += 1;
         let shared = Gc::as_ref(self.0.shared.get());
 
         let next_frame = self.determine_next_frame();
@@ -2578,6 +2579,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
         }
 
         if skip_frame {
+            context.avm2.activity += 1;
             self.base().set_skip_next_enter_frame(false);
             return;
         }
@@ -2596,6 +2598,7 @@ impl<'gc> TDisplayObject<'gc> for MovieClip<'gc> {
             let place_actions = self.unqueue_filtered(|q| q.unqueue_add());
 
             for (_, tag) in place_actions {
+                context.avm2.activity += 1;
                 let mut reader = data.read_from(tag.tag_start);
                 let version = match tag.tag_type {
                     QueuedTagAction::Place(v) => v,

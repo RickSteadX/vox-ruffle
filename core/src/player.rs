@@ -341,6 +341,9 @@ pub struct Player {
     run_state: RunState,
     needs_render: bool,
 
+    /// The [`Avm2::activity`] at which the player last looked for what is under the mouse.
+    looked: Option<u64>,
+
     /// Whether the caret was to be seen, if there was one.
     caret: Option<bool>,
 
@@ -622,7 +625,7 @@ impl Player {
 
         // Adjust playback speed for next frame to stay in sync with timeline audio tracks ("stream" sounds).
         let cur_frame_offset = self.frame_accumulator.as_millis();
-        let audio_skew = self.mutate_with_update_context(|context| {
+        let audio_skew = self.with_update_context(|context| {
             context
                 .audio_manager
                 .audio_skew_time(context.audio, cur_frame_offset)
@@ -633,10 +636,15 @@ impl Player {
         self.update_net_connections();
         self.update_workers();
         self.update_timers(dt);
-        self.update(|context| {
+        self.run_update(|context| {
             StreamManager::tick(context, dt);
         });
         self.audio.tick();
+    }
+
+    /// See [`Avm2::activity`].
+    fn activity(&self) -> u64 {
+        self.enter_arena(|_, root, _| root.avm2.activity)
     }
 
     pub fn time_til_next_timer(&self) -> Option<f64> {
@@ -1525,7 +1533,7 @@ impl Player {
 
         // Determine the display object the mouse is hovering over.
         // Search through levels from top-to-bottom, returning the first display object that is under the mouse.
-        let needs_render = self.mutate_with_update_context(|context| {
+        let needs_render = self.with_update_context(|context| {
             // Objects may be hovered using Tab,
             // skip mouse hover when it's not necessary.
             let mut skip_mouse_hover = !is_mouse_moved
@@ -1852,6 +1860,7 @@ impl Player {
             let needs_render = if events.is_empty() {
                 false
             } else {
+                context.avm2.activity += 1;
                 let mut refresh = false;
                 for (object, event) in events {
                     let display_object = object.as_displayobject();
@@ -1972,7 +1981,7 @@ impl Player {
     /// simulate a particular load condition or stress chunked loading may use
     /// this in lieu of an unlimited execution limit.
     pub fn preload(&mut self, limit: &mut ExecutionLimit) -> bool {
-        self.mutate_with_update_context(|context| {
+        self.with_update_context(|context| {
             let mut did_finish = true;
 
             if let Some(root) = context
@@ -2034,7 +2043,7 @@ impl Player {
             return;
         }
 
-        self.update(|context| {
+        self.run_update(|context| {
             // TODO: Is this order correct?
             run_all_phases_avm2(context);
             Avm1::run_frame(context);
@@ -2044,11 +2053,12 @@ impl Player {
             // Only run the current list of callbacks - any callbacks added during callback execution
             // will be run at the end of the *next* frame.
             for cb in std::mem::take(context.post_frame_callbacks) {
+                context.avm2.activity += 1;
                 (cb.callback)(context, cb.data);
             }
         });
 
-        let caret = self.mutate_with_update_context(|context| {
+        let caret = self.with_update_context(|context| {
             let field = context.focus_tracker.get_as_edit_text();
             field.and_then(|field| field.shows_caret())
         });
@@ -2072,8 +2082,11 @@ impl Player {
     fn render_impl<const DRAW_FRAME: bool>(&mut self) {
         let invalidated = self.enter_arena(|_, gc_root, _| gc_root.stage.invalidated());
 
+        // What scrolls does so from now on.
+        self.looked = None;
+
         if invalidated {
-            self.update(|context| {
+            self.run_update(|context| {
                 let stage = context.stage;
                 stage.broadcast_render(context);
             });
@@ -2279,6 +2292,15 @@ impl Player {
     where
         F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
     {
+        self.looked = None;
+        self.with_update_context(f)
+    }
+
+    /// The same for what either changes nothing or counts in [`Avm2::activity`].
+    fn with_update_context<F, R>(&mut self, f: F) -> R
+    where
+        F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
+    {
         self.enter_arena_mut(|gc_context, gc_root, this| {
             #[allow(unused_variables)]
             let (
@@ -2417,7 +2439,16 @@ impl Player {
     where
         F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
     {
-        let rval = self.mutate_with_update_context(|context| {
+        self.looked = None;
+        self.run_update(func)
+    }
+
+    /// The same for what either changes nothing or counts in [`Avm2::activity`].
+    fn run_update<F, R>(&mut self, func: F) -> R
+    where
+        F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
+    {
+        let rval = self.with_update_context(|context| {
             let rval = func(context);
 
             Self::run_actions(context);
@@ -2425,11 +2456,15 @@ impl Player {
             rval
         });
 
-        // Update mouse state (check for new hovered button, etc.)
-        self.mutate_with_update_context(|context| {
-            Self::update_drag(context);
-        });
-        self.update_mouse_state(EnumSet::empty(), false, &mut false);
+        // Update mouse state (check for new hovered button, etc.), unless nothing changed since.
+        let activity = self.activity();
+        if self.looked != Some(activity) {
+            self.with_update_context(|context| {
+                Self::update_drag(context);
+            });
+            self.update_mouse_state(EnumSet::empty(), false, &mut false);
+            self.looked = Some(activity);
+        }
 
         // GC
         self.gc_arena.borrow_mut().collect_debt();
@@ -2470,26 +2505,26 @@ impl Player {
     /// Returns the approximate amount of time until the next timer tick.
     pub fn update_timers(&mut self, dt: FloatDuration) {
         self.time_til_next_timer =
-            self.mutate_with_update_context(|context| Timers::update_timers(context, dt));
+            self.with_update_context(|context| Timers::update_timers(context, dt));
     }
 
     /// Update connected Sockets.
     pub fn update_sockets(&mut self) {
-        self.mutate_with_update_context(|context| {
+        self.with_update_context(|context| {
             Sockets::update_sockets(context);
         })
     }
 
     /// Apply worker state changes and dispatch their `workerState` events.
     pub fn update_workers(&mut self) {
-        self.update(|context| {
+        self.run_update(|context| {
             Avm2::update_pending_workers(context);
         });
     }
 
     /// Update connected NetConnections.
     pub fn update_net_connections(&mut self) {
-        self.mutate_with_update_context(|context| {
+        self.with_update_context(|context| {
             NetConnections::update_connections(context);
         })
     }
@@ -2514,7 +2549,7 @@ impl Player {
         name: &str,
         args: impl IntoIterator<Item = ExternalValue>,
     ) -> ExternalValue {
-        self.mutate_with_update_context(|context| {
+        self.with_update_context(|context| {
             if let Some(callback) = context.external_interface.get_callback(name) {
                 callback.call(context, name, args)
             } else {
@@ -3137,6 +3172,7 @@ impl PlayerBuilder {
                     RunState::Suspended
                 },
                 needs_render: true,
+                looked: None,
                 caret: None,
                 self_reference: self_ref.clone(),
                 load_behavior: self.load_behavior,

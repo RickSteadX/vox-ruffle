@@ -146,6 +146,10 @@ pub struct Avm2<'gc> {
     /// and remains set for the rest of the worker's lifetime.
     current_worker: Option<WorkerObject<'gc>>,
 
+    /// How often something ran that may have changed what the movie shows or does: a method,
+    /// or a step of a timeline. As long as it stays the same, the next frame is like the last one.
+    pub activity: u64,
+
     /// Workers with a state change whose `workerState` event hasn't been
     /// dispatched yet.
     pub pending_worker_updates: Vec<WorkerObject<'gc>>,
@@ -220,6 +224,7 @@ impl<'gc> Avm2<'gc> {
             system_class_defs: None,
             toplevel_global_object: None,
             current_worker: None,
+            activity: 0,
             pending_worker_updates: Vec::new(),
 
             namespaces: Gc::new(mc, namespaces),

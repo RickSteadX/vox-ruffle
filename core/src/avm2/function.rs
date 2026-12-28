@@ -241,6 +241,7 @@ pub fn exec<'gc>(
     callee: Option<FunctionObject<'gc>>,
 ) -> Result<Value<'gc>, Error<'gc>> {
     let mc = activation.gc();
+    activation.context.avm2.activity += 1;
 
     let caller_dxns = activation.default_xml_namespace();
 

@@ -101,6 +101,7 @@ impl<'gc> TDisplayObject<'gc> for LoaderDisplay<'gc> {
         for child in self.iter_render_list() {
             // See MovieClip::enter_frame for an explanation of this.
             if skip_frame {
+                context.avm2.activity += 1;
                 child.base().set_skip_next_enter_frame(true);
             }
             child.enter_frame(context);
