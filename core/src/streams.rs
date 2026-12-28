@@ -88,6 +88,10 @@ impl Default for StreamManager<'_> {
 }
 
 impl<'gc> StreamManager<'gc> {
+    pub fn is_idle(&self) -> bool {
+        self.active_streams.is_empty()
+    }
+
     pub fn new() -> Self {
         StreamManager {
             active_streams: Vec::new(),

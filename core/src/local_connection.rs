@@ -131,6 +131,10 @@ unsafe impl<'gc> Collect<'gc> for LocalConnections<'gc> {
 }
 
 impl<'gc> LocalConnections<'gc> {
+    pub fn has_messages(&self) -> bool {
+        !self.messages.is_empty()
+    }
+
     pub fn empty() -> Self {
         Self {
             connections: Default::default(),

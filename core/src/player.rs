@@ -341,6 +341,10 @@ pub struct Player {
     run_state: RunState,
     needs_render: bool,
 
+    /// The [`Avm2::activity`] at which a frame found nothing to do. As long as it's the same,
+    /// frames do nothing.
+    still: Option<u64>,
+
     /// The [`Avm2::activity`] at which the player last looked for what is under the mouse.
     looked: Option<u64>,
 
@@ -566,8 +570,21 @@ impl Player {
             return;
         }
 
-        self.frame_accumulator += dt;
         let frame_duration = self.frame_duration();
+        if self.is_still() {
+            // Frames in which nothing happens are over at once.
+            let passed = (self.frame_accumulator + dt).as_millis();
+            let frame = frame_duration.as_millis();
+            let left = if frame > 0.0 { passed % frame } else { 0.0 };
+            self.frame_accumulator = FloatDuration::from_millis(left);
+            self.update_timers(dt);
+            if !self.is_still() {
+                self.run_update(|_| {});
+            }
+            return;
+        }
+
+        self.frame_accumulator += dt;
 
         // Display refresh timestamps jitter by fractions of a millisecond, which would leave the
         // remainder at the frame boundary and alternate zero and two frames per refresh. Run a frame
@@ -623,28 +640,61 @@ impl Player {
             self.frame_accumulator = FloatDuration::ZERO;
         }
 
-        // Adjust playback speed for next frame to stay in sync with timeline audio tracks ("stream" sounds).
-        let cur_frame_offset = self.frame_accumulator.as_millis();
-        let audio_skew = self.with_update_context(|context| {
-            context
-                .audio_manager
-                .audio_skew_time(context.audio, cur_frame_offset)
-        });
-        self.frame_accumulator += FloatDuration::from_secs(audio_skew);
+        let has_outside_work = self.has_outside_work();
+        if has_outside_work {
+            // Adjust playback speed for next frame to stay in sync with timeline audio tracks ("stream" sounds).
+            let cur_frame_offset = self.frame_accumulator.as_millis();
+            let audio_skew = self.with_update_context(|context| {
+                context
+                    .audio_manager
+                    .audio_skew_time(context.audio, cur_frame_offset)
+            });
+            self.frame_accumulator += FloatDuration::from_secs(audio_skew);
 
-        self.update_sockets();
-        self.update_net_connections();
-        self.update_workers();
+            self.update_sockets();
+            self.update_net_connections();
+            self.update_workers();
+        }
         self.update_timers(dt);
-        self.run_update(|context| {
-            StreamManager::tick(context, dt);
-        });
+        if has_outside_work || self.looked != Some(self.activity()) {
+            self.run_update(|context| {
+                StreamManager::tick(context, dt);
+            });
+        }
         self.audio.tick();
     }
 
     /// See [`Avm2::activity`].
     fn activity(&self) -> u64 {
         self.enter_arena(|_, root, _| root.avm2.activity)
+    }
+
+    /// Whether anything goes on that doesn't show in [`Avm2::activity`].
+    fn has_outside_work(&self) -> bool {
+        self.enter_arena(|_, root, _| {
+            !(root.audio_manager.is_silent()
+                && root.stream_manager.is_idle()
+                && root.sockets.is_empty()
+                && root.net_connections.is_empty()
+                && root.avm2.pending_worker_updates.is_empty())
+        })
+    }
+
+    /// Whether frames do nothing until something from outside or a timer changes that.
+    fn is_still(&self) -> bool {
+        self.still.is_some() && self.still == Some(self.activity())
+    }
+
+    /// For how long nothing at all will happen in the movie, unless something from outside does:
+    /// until the next timer, or forever. `None` if something may happen in the next frame.
+    ///
+    /// The time may be passed to [`Self::tick`] at once then.
+    pub fn time_til_awake(&self) -> Option<Duration> {
+        self.is_still().then(|| {
+            self.time_til_next_timer.map_or(Duration::MAX, |timer| {
+                FloatDuration::from_millis(timer.max(0.0)).to_std()
+            })
+        })
     }
 
     pub fn time_til_next_timer(&self) -> Option<f64> {
@@ -1084,6 +1134,7 @@ impl Player {
     /// Handle an event sent into the player from the external windowing system
     /// or an HTML element.
     pub fn handle_event(&mut self, event: PlayerEvent) -> bool {
+        self.still = None;
         match event {
             PlayerEvent::FocusGained | PlayerEvent::FocusLost => self.handle_focus_event(event),
             PlayerEvent::KeyDown { .. }
@@ -1981,6 +2032,11 @@ impl Player {
     /// simulate a particular load condition or stress chunked loading may use
     /// this in lieu of an unlimited execution limit.
     pub fn preload(&mut self, limit: &mut ExecutionLimit) -> bool {
+        self.still = None;
+        self.preload_with(limit)
+    }
+
+    fn preload_with(&mut self, limit: &mut ExecutionLimit) -> bool {
         self.with_update_context(|context| {
             let mut did_finish = true;
 
@@ -2037,7 +2093,9 @@ impl Player {
             ),
             LoadBehavior::Blocking => (ExecutionLimit::none(), false),
         };
-        let preload_finished = self.preload(&mut execution_limit);
+        let before = self.activity();
+        self.still = None;
+        let preload_finished = self.preload_with(&mut execution_limit);
 
         if !preload_finished && !may_execute_while_streaming {
             return;
@@ -2058,11 +2116,22 @@ impl Player {
             }
         });
 
-        let caret = self.with_update_context(|context| {
+        let (caret, waits) = self.with_update_context(|context| {
             let field = context.focus_tracker.get_as_edit_text();
-            field.and_then(|field| field.shows_caret())
+            let waits = !context.load_manager.is_empty()
+                || context.avm1.has_clips()
+                || context.local_connections.has_messages();
+            (field.and_then(|field| field.shows_caret()), waits)
         });
         self.needs_render |= caret != std::mem::replace(&mut self.caret, caret);
+        if preload_finished
+            && caret.is_none()
+            && !waits
+            && !self.has_outside_work()
+            && self.activity() == before
+        {
+            self.still = Some(before);
+        }
     }
 
     pub fn render(&mut self) {
@@ -2292,6 +2361,7 @@ impl Player {
     where
         F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
     {
+        self.still = None;
         self.looked = None;
         self.with_update_context(f)
     }
@@ -2439,6 +2509,7 @@ impl Player {
     where
         F: for<'gc> FnOnce(&mut UpdateContext<'gc>) -> R,
     {
+        self.still = None;
         self.looked = None;
         self.run_update(func)
     }
@@ -3172,6 +3243,7 @@ impl PlayerBuilder {
                     RunState::Suspended
                 },
                 needs_render: true,
+                still: None,
                 looked: None,
                 caret: None,
                 self_reference: self_ref.clone(),

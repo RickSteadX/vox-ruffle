@@ -495,6 +495,11 @@ impl<'gc> Avm1<'gc> {
         }
     }
 
+    /// Whether a frame has clips to run.
+    pub fn has_clips(&self) -> bool {
+        self.clip_exec_list.is_some()
+    }
+
     // Run a single frame.
     #[instrument(level = "debug", skip_all)]
     pub fn run_frame(context: &mut UpdateContext<'gc>) {

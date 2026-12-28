@@ -73,6 +73,10 @@ pub struct Sockets<'gc> {
 }
 
 impl<'gc> Sockets<'gc> {
+    pub fn is_empty(&self) -> bool {
+        self.sockets.is_empty()
+    }
+
     pub fn empty() -> Self {
         let (sender, receiver) = unbounded();
 

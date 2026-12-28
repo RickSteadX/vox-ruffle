@@ -125,6 +125,10 @@ impl Default for NetConnections<'_> {
 }
 
 impl<'gc> NetConnections<'gc> {
+    pub fn is_empty(&self) -> bool {
+        self.connections.is_empty()
+    }
+
     pub fn connect_to_local<O: Into<NetConnectionObject<'gc>>>(
         context: &mut UpdateContext<'gc>,
         target: O,

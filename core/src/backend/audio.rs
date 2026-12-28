@@ -386,6 +386,10 @@ impl<'gc> AudioManager<'gc> {
         }
     }
 
+    pub fn is_silent(&self) -> bool {
+        self.sounds.is_empty()
+    }
+
     /// Update state of active sounds. Should be called once per frame.
     pub fn update_sounds(context: &mut UpdateContext<'gc>) {
         let mc = context.gc();
