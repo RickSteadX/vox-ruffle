@@ -341,6 +341,9 @@ pub struct Player {
     run_state: RunState,
     needs_render: bool,
 
+    /// Whether the caret was to be seen, if there was one.
+    caret: Option<bool>,
+
     renderer: Box<dyn RenderBackend>,
     audio: Box<dyn AudioBackend>,
     navigator: Box<dyn NavigatorBackend>,
@@ -971,8 +974,10 @@ impl Player {
         self.set_run_state(RunState::Stepping);
     }
 
+    /// Whether the movie looks different than when it was last rendered.
     pub fn needs_render(&self) -> bool {
         self.needs_render
+            || self.enter_arena(|_, root, _| root.stage.invalidated() || root.stage.has_changed())
     }
 
     pub fn background_color(&mut self) -> Option<Color> {
@@ -2043,7 +2048,11 @@ impl Player {
             }
         });
 
-        self.needs_render = true;
+        let caret = self.mutate_with_update_context(|context| {
+            let field = context.focus_tracker.get_as_edit_text();
+            field.and_then(|field| field.shows_caret())
+        });
+        self.needs_render |= caret != std::mem::replace(&mut self.caret, caret);
     }
 
     pub fn render(&mut self) {
@@ -3128,6 +3137,7 @@ impl PlayerBuilder {
                     RunState::Suspended
                 },
                 needs_render: true,
+                caret: None,
                 self_reference: self_ref.clone(),
                 load_behavior: self.load_behavior,
                 spoofed_url: self.spoofed_url.clone(),

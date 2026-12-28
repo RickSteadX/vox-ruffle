@@ -1069,6 +1069,15 @@ impl<'gc> EditText<'gc> {
         }
     }
 
+    /// Whether the caret is to be seen now, or nothing for a field that shows none.
+    pub fn shows_caret(self) -> Option<bool> {
+        let selection = self.0.selection.get()?;
+        (selection.is_caret()
+            && self.has_focus()
+            && !self.0.flags.get().contains(EditTextFlag::READ_ONLY))
+        .then(|| !selection.blinks_now())
+    }
+
     /// Returns the selection, but takes into account whether the selection should be rendered.
     fn visible_selection(self) -> Option<TextSelection> {
         let selection = self.0.selection.get()?;

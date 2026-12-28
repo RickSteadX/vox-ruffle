@@ -858,7 +858,11 @@ impl<'gc> DisplayObjectBase<'gc> {
         true
     }
 
-    fn clear_invalidate_flag(&self) {
+    pub(crate) fn is_cache_invalidated(&self) -> bool {
+        self.contains_flag(DisplayObjectFlags::CACHE_INVALIDATED)
+    }
+
+    pub(crate) fn clear_invalidate_flag(&self) {
         self.set_flag(DisplayObjectFlags::CACHE_INVALIDATED, false);
     }
 
@@ -1233,6 +1237,8 @@ pub fn apply_standard_mask_and_scroll<'gc, F>(
     if let RenderMask::Stencil(m) = mask {
         context.commands.push_mask();
         context.transform_stack.push(&mask_transform);
+        // It may be in no list of what is rendered.
+        m.base().clear_invalidate_flag();
         m.render_self(context);
         context.transform_stack.pop();
         context.commands.activate_mask();
@@ -2842,6 +2848,9 @@ pub trait TDisplayObject<'gc>:
     #[no_dynamic]
     fn invalidate_cached_bitmap(self) {
         if self.base().invalidate_cached_bitmap() {
+            if let Some(maskee) = self.maskee() {
+                maskee.invalidate_cached_bitmap();
+            }
             // Don't inform ancestors if we've already done so this frame
             if let Some(parent) = self.parent() {
                 parent.invalidate_cached_bitmap();

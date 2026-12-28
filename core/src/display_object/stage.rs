@@ -252,6 +252,11 @@ impl<'gc> Stage<'gc> {
         unlock!(Gc::write(gc_context, self.0), StageData, loader_info).set(Some(loader_info));
     }
 
+    /// Whether anything changed how it looks since it was last rendered.
+    pub fn has_changed(self) -> bool {
+        self.base().is_cache_invalidated()
+    }
+
     // Get the invalidation state
     pub fn invalidated(self) -> bool {
         self.0.invalidated.get()
@@ -622,6 +627,7 @@ impl<'gc> Stage<'gc> {
     /// You can easily observe the difference between render_viewport and render
     /// in FP by checking which stuff can be rendered using `BitmapData.draw`.
     pub fn render_viewport(self, context: &mut RenderContext<'_, 'gc>) {
+        self.base().clear_invalidate_flag();
         context.transform_stack.push(&Transform {
             matrix: self.0.viewport_matrix.get(),
             color_transform: Default::default(),
