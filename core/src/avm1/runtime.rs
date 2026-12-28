@@ -495,9 +495,12 @@ impl<'gc> Avm1<'gc> {
         }
     }
 
-    /// Whether a frame has clips to run.
+    /// Whether a frame has clips to run. The empty level that the globals make in every player, also
+    /// for a movie of AVM2, isn't one.
     pub fn has_clips(&self) -> bool {
-        self.clip_exec_list.is_some()
+        let next = |clip: &MovieClip<'gc>| clip.next_avm1_clip();
+        let mut clips = std::iter::successors(self.clip_exec_list, next);
+        clips.any(|clip| !clip.movie().data().is_empty())
     }
 
     // Run a single frame.
